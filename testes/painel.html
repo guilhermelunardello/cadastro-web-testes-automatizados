@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel de Testes - Sistema de Cadastro</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:15px 'Segoe UI',sans-serif;background:#e3f2fd;color:#1a237e}
+header{background:#0d47a1;color:#fff;padding:12px 20px}
+h1{font-size:21px;margin:0}
+main{max-width:1000px;margin:20px auto;padding:0 16px}
+.barra{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+button,.botao{background:#1976d2;color:#fff;border:0;border-radius:4px;padding:9px 16px;font:inherit;text-decoration:none;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+#resultado{margin:16px 0 8px;padding:12px;text-align:center;font-size:21px;font-weight:600;color:#fff;background:#1976d2;border-radius:4px}
+#resultado.sucesso{background:#2e7d32}
+#resultado.falha{background:#c62828}
+#resultado.interrompido{background:#616161}
+progress{width:100%;height:10px}
+table{width:100%;border-collapse:collapse;background:#fff;margin-top:10px}
+th{background:#1976d2;color:#fff;text-align:left}
+th,td{padding:6px 10px;border-bottom:1px solid #bbdefb}
+tbody tr{cursor:pointer}
+tbody tr.escolhido{background:#bbdefb}
+tr.passed td{color:#2e7d32}
+tr.falhou td{color:#c62828;font-weight:600}
+tr.nao-executado td,tr.skipped td{color:#757575}
+pre{background:#fff;border:1px solid #90caf9;padding:10px;overflow:auto;max-height:280px;font:13px Consolas,monospace}
+</style>
+</head>
+<body>
+<header><h1>Painel de Testes - Sistema de Cadastro</h1></header>
+<main>
+  <div class="barra">
+    <button id="rodar">Rodar testes</button>
+    <button id="parar" disabled>Parar</button>
+    <a id="relatorio" class="botao" href="/relatorio/" target="_blank" hidden>Abrir relatório completo</a>
+    <label><input type="checkbox" id="navegador"> Mostrar o navegador</label>
+  </div>
+  <div id="resultado" role="status">Pronto para rodar</div>
+  <div id="resumo"></div>
+  <progress id="progresso" value="0" max="1"></progress>
+  <h3 id="titulo-detalhe" hidden></h3>
+  <pre id="detalhe" hidden></pre>
+  <table>
+    <thead><tr><th>Resultado</th><th>Área</th><th>Teste</th><th>Tempo</th></tr></thead>
+    <tbody id="lista"></tbody>
+  </table>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const nomes = { aguardando: 'Aguardando', executando: 'Executando...', passed: '✔ Sucesso', skipped: 'Ignorado', 'nao-executado': 'Não executado' };
+const terminouComErro = (s) => ['failed', 'timedOut', 'interrupted'].includes(s);
+let escolhido = null;
+
+async function atualizar() {
+  let e;
+  try {
+    e = await (await fetch('/estado')).json();
+  } catch {
+    $('resultado').className = 'interrompido';
+    $('resultado').textContent = 'Painel desligado. Abra o atalho "Painel de Testes" de novo.';
+    return;
+  }
+  const testes = Object.entries(e.testes);
+  const sucessos = testes.filter(([, t]) => t.status === 'passed').length;
+  const falhas = testes.filter(([, t]) => terminouComErro(t.status)).length;
+  const pulados = testes.filter(([, t]) => t.status === 'skipped').length;
+
+  $('rodar').disabled = e.rodando;
+  $('parar').disabled = !e.rodando;
+  $('relatorio').hidden = !e.temRelatorio;
+
+  $('resultado').className = e.rodando ? '' : e.situacao;
+  $('resultado').textContent = e.rodando ? (testes.length ? 'Executando os testes...' : 'Compilando e preparando o banco de teste...')
+    : e.situacao === 'sucesso' ? `✔ SUCESSO - ${sucessos} testes passaram`
+    : e.situacao === 'interrompido' ? 'Execução interrompida'
+    : e.situacao === 'falha' ? (falhas ? `✖ FALHA - ${falhas} teste(s) com erro` : '✖ FALHA - os testes não rodaram')
+    : 'Pronto para rodar';
+
+  const s = Math.floor(e.duracao / 1000);
+  $('resumo').textContent = e.inicio ? `Total: ${testes.length}    Sucesso: ${sucessos}    Falha: ${falhas}    ` +
+    `Não executados: ${testes.length - sucessos - falhas}    Tempo: ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '';
+  $('resumo').style.whiteSpace = 'pre-wrap';
+  $('progresso').max = testes.length || 1;
+  $('progresso').value = sucessos + falhas + pulados;
+
+  // Falhas primeiro, para não precisar procurar.
+  testes.sort((a, b) => terminouComErro(b[1].status) - terminouComErro(a[1].status));
+  $('lista').replaceChildren(...testes.map(([id, t]) => {
+    const tr = document.createElement('tr');
+    tr.className = (terminouComErro(t.status) ? 'falhou' : t.status) + (id === escolhido ? ' escolhido' : '');
+    for (const valor of [terminouComErro(t.status) ? '✖ Falha' : nomes[t.status], t.area, t.nome,
+      t.ms === null ? '' : (t.ms / 1000).toFixed(1).replace('.', ',') + ' s']) {
+      tr.insertCell().textContent = valor;
+    }
+    tr.onclick = () => { escolhido = id; atualizar(); };
+    return tr;
+  }));
+
+  // Detalhe: o teste clicado, senão a primeira falha; se nada rodou, a saída do processo.
+  const alvo = e.testes[escolhido] || (testes.find(([, t]) => terminouComErro(t.status)) || [])[1];
+  const conteudo = alvo ? alvo.erro || 'Sem erro.' : (e.situacao === 'falha' && !e.rodando ? e.log.join('\n') : '');
+  $('detalhe').hidden = $('titulo-detalhe').hidden = !conteudo;
+  $('titulo-detalhe').textContent = alvo ? alvo.nome : 'Saída da execução';
+  if ($('detalhe').textContent !== conteudo) $('detalhe').textContent = conteudo;
+}
+
+$('rodar').onclick = async () => {
+  escolhido = null;
+  await fetch('/rodar?navegador=' + ($('navegador').checked ? 1 : 0), { method: 'POST' });
+  atualizar();
+};
+$('parar').onclick = () => fetch('/parar', { method: 'POST' });
+
+// Um pedido de cada vez, a cada segundo.
+(async function ciclo() {
+  await atualizar();
+  setTimeout(ciclo, 1000);
+})();
+</script>
+</body>
+</html>

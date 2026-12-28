@@ -1,0 +1,8 @@
+# Gerados pela compilação e pelos testes
+saida/
+testes/.execucao/
+testes/resultados/
+testes/relatorio/
+testes/node_modules/
+# Configuração só desta máquina
+testes/modulos.local.txt
